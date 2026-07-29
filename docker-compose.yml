@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  ekg-manager:
+    build: .
+    container_name: ekg_manager
+    ports:
+      - "4000:4000"
+      - "2121:2121"
+      - "30000-30100:30000-30100"
+    volumes:
+      - ./db:/usr/src/app/db
+      - ./storage:/usr/src/app/storage
+      - ./logs:/usr/src/app/logs
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    restart: always

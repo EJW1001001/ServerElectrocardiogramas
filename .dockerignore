@@ -1,0 +1,7 @@
+node_modules
+.git
+.node-portable
+.env
+db/*.db
+storage/inbox/*
+logs/*

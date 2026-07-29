@@ -1,0 +1,15 @@
+[Unit]
+Description=EKG Manager Web Application
+After=network.target
+
+[Service]
+Type=simple
+User=ekg_user
+WorkingDirectory=/opt/ekg-manager
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=10
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
