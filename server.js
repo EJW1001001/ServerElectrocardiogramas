@@ -4,11 +4,14 @@ const fs = require('fs');
 const cors = require('cors');
 const morgan = require('morgan');
 const helmet = require('helmet');
+const http = require('http');
 const config = require('./config');
 const db = require('./db/database');
 const { initFtp } = require('./services/ftp-server');
 const { scanInbox } = require('./services/file-scanner');
 const errorHandler = require('./middleware/error-handler');
+
+const SERVER_MANAGER_URL = process.env.SERVER_MANAGER_URL || 'http://192.0.2.10:8082';
 
 // Import routes
 const filesRouter = require('./routes/files');
@@ -31,16 +34,39 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Basic Auth Middleware using FTP credentials (JSON responses, no browser prompt)
-const basicAuth = (req, res, next) => {
-  let authHeader = req.headers.authorization;
+function verifyWithServerManager(service, username, password) {
+  return new Promise((resolve) => {
+    const postData = JSON.stringify({ service, username, password });
+    const url = new URL(`${SERVER_MANAGER_URL}/api/auth/verify`);
+    const req = http.request({
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
+      timeout: 5000
+    }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        try {
+          const data = JSON.parse(body);
+          resolve(data.valid === true);
+        } catch { resolve(false); }
+      });
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.write(postData);
+    req.end();
+  });
+}
 
-  // Fallback to token query parameter (needed for browser iframes/downloads)
+const basicAuth = async (req, res, next) => {
+  let authHeader = req.headers.authorization;
   if (!authHeader && req.query.token) {
     authHeader = `Basic ${req.query.token}`;
   }
-
-  console.log('[Auth Debug] Path:', req.path, 'OriginalUrl:', req.originalUrl, 'Auth Header:', authHeader);
   if (!authHeader) {
     return res.status(401).json({ success: false, message: 'Authentication required' });
   }
@@ -50,22 +76,15 @@ const basicAuth = (req, res, next) => {
     const user = authParts[0];
     const pass = authParts[1];
 
-    const expectedUser = db.getSetting('ftp_username') || config.FTP_USER;
-    const expectedPass = db.getSetting('ftp_password') || config.FTP_PASSWORD;
-
-    console.log('[Auth Debug] Received:', { user, pass }, 'Expected:', { expectedUser, expectedPass });
-
-    if (user === expectedUser && pass === expectedPass) {
-      return next();
-    }
+    const valid = await verifyWithServerManager('ekg', user, pass);
+    if (valid) return next();
   } catch (err) {
-    console.error('[Auth] Error parsing basic auth:', err);
+    console.error('[Auth] Error:', err);
   }
 
   return res.status(401).json({ success: false, message: 'Invalid username or password' });
 };
 
-// Route basicAuth for API only, skipping login and upload endpoints
 app.use('/api', (req, res, next) => {
   if (req.path === '/auth/login' || req.path === '/files/upload') {
     return next();
@@ -73,8 +92,7 @@ app.use('/api', (req, res, next) => {
   return basicAuth(req, res, next);
 });
 
-// Custom Login endpoint
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const authHeader = req.headers.authorization;
   if (!authHeader) {
     return res.status(400).json({ success: false, message: 'Authorization header required' });
@@ -85,14 +103,12 @@ app.post('/api/auth/login', (req, res) => {
     const user = authParts[0];
     const pass = authParts[1];
 
-    const expectedUser = db.getSetting('ftp_username') || config.FTP_USER;
-    const expectedPass = db.getSetting('ftp_password') || config.FTP_PASSWORD;
-
-    if (user === expectedUser && pass === expectedPass) {
+    const valid = await verifyWithServerManager('ekg', user, pass);
+    if (valid) {
       return res.json({ success: true, message: 'Authenticated successfully' });
     }
   } catch (err) {
-    console.error('[Auth] Login parsing error:', err);
+    console.error('[Auth] Login error:', err);
   }
 
   return res.status(401).json({ success: false, message: 'Invalid credentials' });

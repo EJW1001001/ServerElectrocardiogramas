@@ -2,9 +2,37 @@ const FtpSrv = require('ftp-srv');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
 const config = require('../config');
 const db = require('../db/database');
 const { extractMetadata } = require('./metadata-extractor');
+
+const SERVER_MANAGER_URL = process.env.SERVER_MANAGER_URL || 'http://192.0.2.10:8082';
+
+function verifyWithServerManager(service, username, password) {
+  return new Promise((resolve) => {
+    const postData = JSON.stringify({ service, username, password });
+    const url = new URL(`${SERVER_MANAGER_URL}/api/auth/verify`);
+    const req = http.request({
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
+      timeout: 5000
+    }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(body).valid === true); } catch { resolve(false); }
+      });
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.write(postData);
+    req.end();
+  });
+}
 
 /**
  * Resolves the server's primary local IPv4 address.
@@ -40,16 +68,18 @@ function initFtp() {
     greeting: 'ECG Manager FTP Server ready.'
   });
 
-  ftpServer.on('login', ({ connection, username, password }, resolve, reject) => {
+  ftpServer.on('login', async ({ connection, username, password }, resolve, reject) => {
     const clientIp = connection.ip || (connection.socket && connection.socket.remoteAddress) || 'unknown';
-    
-    // Retrieve credentials from DB settings (falling back to config defaults)
-    const dbUser = db.getSetting('ftp_username') || config.FTP_USER;
-    const dbPass = db.getSetting('ftp_password') || config.FTP_PASSWORD;
 
-    if (username === dbUser && password === dbPass) {
-      console.log(`[FTP] Authenticated user: ${username} from ${clientIp}`);
-      db.addLog('ftp_auth_success', `Cliente conectado e identificado como: ${username}`, clientIp);
+    const valid = await verifyWithServerManager('ekg', username, password);
+    if (!valid) {
+      console.warn(`[FTP] Authentication failed for user: ${username} from ${clientIp}`);
+      db.addLog('ftp_auth_fail', `Fallo de autenticación FTP para el usuario: ${username}`, clientIp);
+      return reject(new Error('Invalid username or password'));
+    }
+
+    console.log(`[FTP] Authenticated user: ${username} from ${clientIp}`);
+    db.addLog('ftp_auth_success', `Cliente conectado e identificado como: ${username}`, clientIp);
 
       // Hook into upload completion (STOR command)
       connection.on('STOR', (error, filePath) => {
@@ -126,11 +156,6 @@ function initFtp() {
 
       // Provide FTP storage path as root
       resolve({ root: config.STORAGE_DIR });
-    } else {
-      console.warn(`[FTP] Authentication failed for user: ${username} from ${clientIp}`);
-      db.addLog('ftp_auth_fail', `Fallo de autenticación FTP para el usuario: ${username}`, clientIp);
-      reject(new Error('Invalid username or password'));
-    }
   });
 
   ftpServer.listen()

@@ -41,3 +41,13 @@ CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at);
 INSERT OR IGNORE INTO settings (key, value) VALUES ('ftp_username', 'admin');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('ftp_password', 'CHANGE_ME');
 
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT OR IGNORE INTO users (username, password) VALUES ('admin', 'CHANGE_ME');
+
+
