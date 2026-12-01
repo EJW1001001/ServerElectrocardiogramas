@@ -37,10 +37,6 @@ CREATE INDEX IF NOT EXISTS idx_files_created_at ON files(created_at);
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
 CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at);
 
--- Seed initial default FTP credentials
-INSERT OR IGNORE INTO settings (key, value) VALUES ('ftp_username', 'admin');
-INSERT OR IGNORE INTO settings (key, value) VALUES ('ftp_password', 'CHANGE_ME');
-
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE NOT NULL,
@@ -48,6 +44,5 @@ CREATE TABLE IF NOT EXISTS users (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-INSERT OR IGNORE INTO users (username, password) VALUES ('admin', 'CHANGE_ME');
-
-
+-- No default users are seeded. With AUTH_PROVIDER=local create one with:
+--   npm run create-user -- <username>
