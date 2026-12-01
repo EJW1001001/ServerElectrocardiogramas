@@ -9,7 +9,7 @@ window.fetch = async (url, options = {}) => {
   if (token) {
     options.headers = {
       ...options.headers,
-      'Authorization': `Basic ${token}`
+      'Authorization': `Bearer ${token}`
     };
   }
 

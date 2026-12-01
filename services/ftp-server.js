@@ -2,37 +2,10 @@ const FtpSrv = require('ftp-srv');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const http = require('http');
 const config = require('../config');
 const db = require('../db/database');
 const { extractMetadata } = require('./metadata-extractor');
-
-const SERVER_MANAGER_URL = process.env.SERVER_MANAGER_URL || 'http://192.0.2.10:8082';
-
-function verifyWithServerManager(service, username, password) {
-  return new Promise((resolve) => {
-    const postData = JSON.stringify({ service, username, password });
-    const url = new URL(`${SERVER_MANAGER_URL}/api/auth/verify`);
-    const req = http.request({
-      hostname: url.hostname,
-      port: url.port,
-      path: url.pathname,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
-      timeout: 5000
-    }, (res) => {
-      let body = '';
-      res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(body).valid === true); } catch { resolve(false); }
-      });
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => { req.destroy(); resolve(false); });
-    req.write(postData);
-    req.end();
-  });
-}
+const { verifyCredentials } = require('./auth');
 
 /**
  * Resolves the server's primary local IPv4 address.
@@ -71,7 +44,7 @@ function initFtp() {
   ftpServer.on('login', async ({ connection, username, password }, resolve, reject) => {
     const clientIp = connection.ip || (connection.socket && connection.socket.remoteAddress) || 'unknown';
 
-    const valid = await verifyWithServerManager('ekg', username, password);
+    const valid = await verifyCredentials(username, password);
     if (!valid) {
       console.warn(`[FTP] Authentication failed for user: ${username} from ${clientIp}`);
       db.addLog('ftp_auth_fail', `Fallo de autenticación FTP para el usuario: ${username}`, clientIp);

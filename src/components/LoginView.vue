@@ -74,18 +74,19 @@ export default {
     const handleLogin = async () => {
       loading.value = true;
       try {
-        const token = btoa(`${username.value}:${password.value}`);
+        // The password is sent once; the server returns a signed, expiring session token
         const res = await fetch('/api/auth/login', {
           method: 'POST',
-          headers: {
-            'Authorization': `Basic ${token}`
-          }
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: username.value, password: password.value })
         });
         const data = await res.json();
-        if (res.ok && data.success) {
-          localStorage.setItem('auth_token', token);
+        if (res.ok && data.success && data.token) {
+          localStorage.setItem('auth_token', data.token);
           showToast('Sesión iniciada correctamente', 'success');
           router.push('/upload');
+        } else if (res.status === 429) {
+          showToast('Demasiados intentos fallidos. Intente más tarde.', 'error');
         } else {
           showToast('Usuario o contraseña incorrectos', 'error');
         }

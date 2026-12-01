@@ -4,14 +4,18 @@ const fs = require('fs');
 const cors = require('cors');
 const morgan = require('morgan');
 const helmet = require('helmet');
-const http = require('http');
 const config = require('./config');
 const db = require('./db/database');
 const { initFtp } = require('./services/ftp-server');
 const { scanInbox } = require('./services/file-scanner');
 const errorHandler = require('./middleware/error-handler');
 
-const SERVER_MANAGER_URL = process.env.SERVER_MANAGER_URL || 'http://192.0.2.10:8082';
+const {
+  verifyCredentials,
+  createSessionToken,
+  parseBasicAuth,
+  requireAuth
+} = require('./services/auth');
 
 // Import routes
 const filesRouter = require('./routes/files');
@@ -21,8 +25,10 @@ const configRouter = require('./routes/config');
 const logsRouter = require('./routes/logs');
 
 const app = express();
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
 
-// Helmet security headers (bypass CSP to enable inline browser PDF rendering)
+// Helmet security headers (CSP disabled to allow the browser's inline PDF viewer)
 app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
@@ -30,94 +36,69 @@ app.use(helmet({
   crossOriginResourcePolicy: false
 }));
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-function verifyWithServerManager(service, username, password) {
-  return new Promise((resolve) => {
-    const postData = JSON.stringify({ service, username, password });
-    const url = new URL(`${SERVER_MANAGER_URL}/api/auth/verify`);
-    const req = http.request({
-      hostname: url.hostname,
-      port: url.port,
-      path: url.pathname,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
-      timeout: 5000
-    }, (res) => {
-      let body = '';
-      res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => {
-        try {
-          const data = JSON.parse(body);
-          resolve(data.valid === true);
-        } catch { resolve(false); }
-      });
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => { req.destroy(); resolve(false); });
-    req.write(postData);
-    req.end();
-  });
+// CORS is off by default (the SPA is served from the same origin).
+if (config.CORS_ORIGINS.length > 0) {
+  app.use(cors({ origin: config.CORS_ORIGINS }));
 }
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
-const basicAuth = async (req, res, next) => {
-  let authHeader = req.headers.authorization;
-  if (!authHeader && req.query.token) {
-    authHeader = `Basic ${req.query.token}`;
-  }
-  if (!authHeader) {
-    return res.status(401).json({ success: false, message: 'Authentication required' });
-  }
+// Access log (console + file). Session tokens in query strings are redacted.
+morgan.token('safe-url', (req) => (req.originalUrl || req.url).replace(/([?&]token=)[^&]*/g, '$1[REDACTED]'));
+const LOG_FORMAT = ':remote-addr - [:date[clf]] ":method :safe-url HTTP/:http-version" :status :res[content-length] - :response-time ms';
+const accessLogStream = fs.createWriteStream(config.LOG_FILE, { flags: 'a' });
+app.use(morgan(LOG_FORMAT, { stream: accessLogStream }));
+app.use(morgan(LOG_FORMAT));
 
-  try {
-    const authParts = Buffer.from(authHeader.split(' ')[1], 'base64').toString().split(':');
-    const user = authParts[0];
-    const pass = authParts[1];
+// Simple in-memory limiter for failed logins (per IP)
+const failedLogins = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
 
-    const valid = await verifyWithServerManager('ekg', user, pass);
-    if (valid) return next();
-  } catch (err) {
-    console.error('[Auth] Error:', err);
-  }
+app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
-  return res.status(401).json({ success: false, message: 'Invalid username or password' });
-};
-
-app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/login' || req.path === '/files/upload') {
-    return next();
-  }
-  return basicAuth(req, res, next);
-});
-
+/**
+ * POST /api/auth/login
+ * Accepts "Authorization: Basic base64(user:pass)" (or a JSON body with
+ * username/password) and returns a signed session token.
+ */
 app.post('/api/auth/login', async (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
-    return res.status(400).json({ success: false, message: 'Authorization header required' });
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  const attempts = (failedLogins.get(ip) || []).filter(t => now - t < LOGIN_WINDOW_MS);
+  if (attempts.length >= LOGIN_MAX_FAILURES) {
+    return res.status(429).json({ success: false, message: 'Demasiados intentos fallidos. Intente más tarde.' });
+  }
+
+  const creds = parseBasicAuth(req.headers.authorization) ||
+    (req.body && typeof req.body.username === 'string' ? { username: req.body.username, password: req.body.password } : null);
+  if (!creds) {
+    return res.status(400).json({ success: false, message: 'Credentials required' });
   }
 
   try {
-    const authParts = Buffer.from(authHeader.split(' ')[1], 'base64').toString().split(':');
-    const user = authParts[0];
-    const pass = authParts[1];
-
-    const valid = await verifyWithServerManager('ekg', user, pass);
-    if (valid) {
-      return res.json({ success: true, message: 'Authenticated successfully' });
+    if (await verifyCredentials(creds.username, creds.password)) {
+      failedLogins.delete(ip);
+      db.addLog('web_login', `Inicio de sesión web: ${creds.username}`, ip);
+      return res.json({
+        success: true,
+        message: 'Authenticated successfully',
+        token: createSessionToken(creds.username),
+        expiresInHours: config.SESSION_TTL_HOURS
+      });
     }
   } catch (err) {
     console.error('[Auth] Login error:', err);
   }
 
+  attempts.push(now);
+  failedLogins.set(ip, attempts);
+  db.addLog('web_login_fail', `Fallo de inicio de sesión web: ${String(creds.username).slice(0, 64)}`, ip);
   return res.status(401).json({ success: false, message: 'Invalid credentials' });
 });
 
-// Log both to console and to file
-const accessLogStream = fs.createWriteStream(config.LOG_FILE, { flags: 'a' });
-app.use(morgan('combined', { stream: accessLogStream }));
-app.use(morgan('dev')); // Dev output to stdout
+// Every other /api route requires a valid session token
+app.use('/api', requireAuth);
 
 // API routing
 app.use('/api/files', filesRouter);
@@ -126,8 +107,8 @@ app.use('/api/stats', statsRouter);
 app.use('/api/config', configRouter);
 app.use('/api/logs', logsRouter);
 
-// Serve Vue compiled frontend assets
-const publicPath = path.join(__dirname, 'public');
+// Serve the compiled Vue frontend (npm run build -> dist/)
+const publicPath = path.join(__dirname, 'dist');
 app.use(express.static(publicPath));
 
 // Fallback all other client requests to Vue SPA router
@@ -174,13 +155,19 @@ try {
 }
 
 // Start FTP Server
-try {
-  initFtp();
-} catch (err) {
-  console.error('[Server] FTP server initialization failed:', err);
+if (config.FTP_ENABLED) {
+  try {
+    initFtp();
+  } catch (err) {
+    console.error('[Server] FTP server initialization failed:', err);
+  }
 }
 
 // Start HTTP Express Server
-app.listen(config.PORT, '0.0.0.0', () => {
-  console.log(`[HTTP] Express Web Server listening on port ${config.PORT}`);
-});
+if (require.main === module) {
+  app.listen(config.PORT, config.HOST, () => {
+    console.log(`[HTTP] Express Web Server listening on ${config.HOST}:${config.PORT}`);
+  });
+}
+
+module.exports = app;

@@ -32,6 +32,8 @@ export function useUpload() {
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/files/upload', true);
+      const token = localStorage.getItem('auth_token');
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
       // Listen to progress event
       xhr.upload.onprogress = (event) => {
@@ -60,6 +62,10 @@ export function useUpload() {
             reject(new Error(error.value));
           }
         } else {
+          if (xhr.status === 401) {
+            localStorage.removeItem('auth_token');
+            window.location.assign('/login');
+          }
           let errorMessage = 'Upload failed';
           try {
             const responseData = JSON.parse(xhr.responseText);
