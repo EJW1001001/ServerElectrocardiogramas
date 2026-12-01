@@ -73,6 +73,8 @@ Aplicación web y servidor FTP para **recibir, indexar y revisar reportes PDF de
 | ECG | `X000000000N0001_20260101080000.pdf` | `patient_id = X000000000N0001`, carpeta `X000000000N0001` |
 | MAPA | `PEREZ_MORA_ANA_MAPA_EQUIPO_01_01_2026.pdf` | `patient_name = PEREZ MORA ANA`, carpeta `mapa` |
 
+Si los equipos exportan los reportes MAPA con otra etiqueta, se puede cambiar con `MAPA_TAG` (etiqueta en el nombre, sin el `_`) y `MAPA_FOLDER` (carpeta donde se agrupan).
+
 ## Configuración
 
 Copia `.env.example` a `.env`. Las variables principales son:
@@ -89,6 +91,7 @@ Copia `.env.example` a `.env`. Las variables principales son:
 | `DB_PATH` | Archivo SQLite | `./db/ekg.db` |
 | `FTP_ENABLED`, `FTP_PORT` | Servidor FTP | `true`, `2121` |
 | `FTP_PASV_URL`, `FTP_PASV_MIN`, `FTP_PASV_MAX` | Modo pasivo FTP | IP local, `30000`–`30100` |
+| `MAPA_TAG`, `MAPA_FOLDER` | Etiqueta que identifica un reporte MAPA en el nombre del archivo y carpeta donde se guardan | `MAPA`, `mapa` |
 | `MAX_UPLOAD_MB` | Tamaño máximo por PDF subido por web | `50` |
 | `CORS_ORIGINS` | Orígenes permitidos para CORS, separados por coma | vacío (solo el mismo origen) |
 | `TRUST_PROXY` | Valor de `trust proxy` de Express si hay un proxy inverso delante | vacío |

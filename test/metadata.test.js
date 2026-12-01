@@ -9,6 +9,23 @@ test('MAPA reports use the patient name and the "mapa" folder', () => {
   assert.deepStrictEqual(meta, { patient_name: 'PEREZ MORA ANA', patient_id: null, folder: 'mapa' });
 });
 
+test('the MAPA tag and folder can be configured for other devices', () => {
+  const modPath = require.resolve('../services/metadata-extractor');
+  const saved = { tag: process.env.MAPA_TAG, folder: process.env.MAPA_FOLDER };
+  process.env.MAPA_TAG = 'abpm';
+  process.env.MAPA_FOLDER = 'abpm-reports';
+  delete require.cache[modPath];
+  try {
+    const custom = require(modPath).extractMetadata('DOE_JANE_ABPM_01_01_2026.pdf');
+    assert.deepStrictEqual(custom, { patient_name: 'DOE JANE', patient_id: null, folder: 'abpm-reports' });
+  } finally {
+    for (const [k, v] of [['MAPA_TAG', saved.tag], ['MAPA_FOLDER', saved.folder]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    delete require.cache[modPath];
+  }
+});
+
 test('ECG reports use the ID before the timestamp as folder', () => {
   const meta = extractMetadata('X000000000N0001_20260101080000.pdf');
   assert.deepStrictEqual(meta, { patient_name: null, patient_id: 'X000000000N0001', folder: 'X000000000N0001' });

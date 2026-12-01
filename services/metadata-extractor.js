@@ -1,17 +1,24 @@
 const path = require('path');
 const { sanitizeFolder } = require('./paths');
 
+// File-name convention for ambulatory blood pressure (MAPA) reports. Devices from
+// different vendors name their exports differently, so both the tag that marks
+// these reports and the folder they are grouped into can be set from the env.
+const MAPA_TAG = (process.env.MAPA_TAG || 'MAPA').trim().toUpperCase();
+const MAPA_FOLDER = (process.env.MAPA_FOLDER || 'mapa').trim() || 'mapa';
+
 /**
  * Extracts patient ID, patient name, and target folder from EKG PDF filename.
  * 
  * Rules:
- * 1. MAPA Files (contains "_MAPA" or parent folder is "mapa"):
+ * 1. MAPA Files (contains "_<MAPA_TAG>" or parent folder is MAPA_FOLDER;
+ *    defaults "_MAPA" and "mapa"):
  *    - Example: PEREZ_MORA_ANA_MAPA_EQUIPO_01_01_2026.pdf (synthetic)
  *    - patient_name: PEREZ MORA ANA
  *    - folder: mapa
  *    - patient_id: null
  * 
- * 2. SAC Report Files (standard format [PATIENT_ID]_[TIMESTAMP].pdf):
+ * 2. ECG Report Files (standard format [PATIENT_ID]_[TIMESTAMP].pdf):
  *    - Example: X000000000N0001_20260101080000.pdf (synthetic)
  *    - patient_id: X000000000N0001
  *    - folder: X000000000N0001
@@ -29,11 +36,12 @@ function extractMetadata(filename, parentFolder = null) {
   let folder = parentFolder || 'inbox';
 
   const normalizedFolder = folder.toLowerCase();
-  const isMapa = nameWithoutExt.toUpperCase().includes('_MAPA') || normalizedFolder === 'mapa';
+  const marker = `_${MAPA_TAG}`;
+  const isMapa = nameWithoutExt.toUpperCase().includes(marker) || normalizedFolder === MAPA_FOLDER.toLowerCase();
 
   if (isMapa) {
-    folder = 'mapa';
-    const mapaIndex = nameWithoutExt.toUpperCase().indexOf('_MAPA');
+    folder = MAPA_FOLDER;
+    const mapaIndex = nameWithoutExt.toUpperCase().indexOf(marker);
     if (mapaIndex > 0) {
       const namePart = nameWithoutExt.slice(0, mapaIndex);
       patient_name = namePart.replace(/_/g, ' ').trim().toUpperCase();
