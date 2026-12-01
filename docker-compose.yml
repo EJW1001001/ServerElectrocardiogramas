@@ -1,12 +1,10 @@
-version: '3.8'
-
 services:
   ekg-manager:
     build: .
     container_name: ekg_manager
     ports:
-      - "4000:4000"
-      - "2121:2121"
+      - "${HTTP_HOST_PORT:-4000}:4000"
+      - "${FTP_HOST_PORT:-2121}:2121"
       - "30000-30100:30000-30100"
     volumes:
       - ./db:/usr/src/app/db
@@ -16,5 +14,8 @@ services:
       - .env
     environment:
       - NODE_ENV=production
-      - SERVER_MANAGER_URL=http://192.0.2.10:8082
-    restart: always
+      - PORT=4000
+      - FTP_PORT=2121
+      - DB_PATH=/usr/src/app/db/ekg.db
+      - STORAGE_DIR=/usr/src/app/storage/inbox
+    restart: unless-stopped

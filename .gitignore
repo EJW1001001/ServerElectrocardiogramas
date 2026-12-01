@@ -1,16 +1,31 @@
+# Dependencies / build output
 node_modules/
+dist/
+build/
+public/assets/
+
+# Secrets / local config
 .env
-database.db
-*.db-journal
-*.db-wal
-*.db-shm
+.env.*
+!.env.example
+
+# Runtime data: databases, received ECG files and logs (health data, never commit)
+db/*.db
+db/*.db-journal
+db/*.db-wal
+db/*.db-shm
+*.sqlite
+storage/
+logs/
+*.log
+*.pdf
+
+# Misc
 __pycache__/
 *.pyc
 .venv/
-dist/
-build/
-*.log
-.DS_Store
 .node-portable/
-storage/
-logs/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

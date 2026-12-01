@@ -1,7 +1,9 @@
 node_modules
+dist
 .git
 .node-portable
 .env
 db/*.db
-storage/inbox/*
-logs/*
+storage
+logs
+test
