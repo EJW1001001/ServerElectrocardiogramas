@@ -1,19 +1,20 @@
 const path = require('path');
+const { sanitizeFolder } = require('./paths');
 
 /**
  * Extracts patient ID, patient name, and target folder from EKG PDF filename.
  * 
  * Rules:
  * 1. MAPA Files (contains "_MAPA" or parent folder is "mapa"):
- *    - Example: PEREZ_MORA_ANA_MAPA_EQUIPO_15_04_2026.pdf
+ *    - Example: PEREZ_MORA_ANA_MAPA_EQUIPO_01_01_2026.pdf (synthetic)
  *    - patient_name: PEREZ MORA ANA
  *    - folder: mapa
  *    - patient_id: null
  * 
  * 2. SAC Report Files (standard format [PATIENT_ID]_[TIMESTAMP].pdf):
- *    - Example: F000000001N0001_20260714085619.pdf
- *    - patient_id: F000000001N0001
- *    - folder: F000000001N0001
+ *    - Example: X000000000N0001_20260101080000.pdf (synthetic)
+ *    - patient_id: X000000000N0001
+ *    - folder: X000000000N0001
  *    - patient_name: null
  * 
  * @param {string} filename - Base name of the file.
@@ -64,7 +65,7 @@ function extractMetadata(filename, parentFolder = null) {
   return {
     patient_name,
     patient_id,
-    folder
+    folder: sanitizeFolder(folder)
   };
 }
 

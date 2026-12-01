@@ -136,12 +136,8 @@ export default {
     const triggerManualScan = async () => {
       scanning.value = true;
       try {
-        // We can execute a fast reload of files, which queries the database.
-        // Wait, does listFiles scan? No, server.js only scans on startup.
-        // But wait! It would be nice to have a manual scan trigger on the server, or we can just fetch the listings.
-        // To be extremely thorough, since files are uploaded via FTP which triggers auto-indexing,
-        // fetching files list will synchronize what is in the DB.
-        // Let's do a fetch call.
+        // The server indexes the storage directory on startup and indexes
+        // FTP/web uploads as they arrive, so refreshing the lists is enough.
         await fetchFiles();
         await fetchStats();
         await fetchFolders();

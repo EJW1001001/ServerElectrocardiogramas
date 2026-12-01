@@ -2,6 +2,7 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
+const { resolveInside } = require('../services/paths');
 
 // Open database connection
 const db = new Database(config.DB_PATH);
@@ -125,7 +126,7 @@ function listFiles({
   // Validate sorting parameters to prevent SQL injection
   const allowedSortColumns = ['created_at', 'filename', 'patient_name', 'patient_id', 'file_size', 'folder'];
   const finalSortBy = allowedSortColumns.includes(sortBy) ? sortBy : 'created_at';
-  const finalSortOrder = sortOrder.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+  const finalSortOrder = String(sortOrder).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
   query += ` ORDER BY ${finalSortBy} ${finalSortOrder}`;
 
@@ -206,7 +207,8 @@ function renameFile(id, newFilename) {
   if (!file) return null;
 
   const oldDir = path.dirname(file.filepath);
-  const newFilepath = path.join(oldDir, newFilename);
+  // Throws if the new name would place the file outside the storage directory
+  const newFilepath = resolveInside(config.STORAGE_DIR, path.relative(config.STORAGE_DIR, oldDir), newFilename);
 
   if (file.filepath !== newFilepath) {
     if (fs.existsSync(newFilepath)) {
@@ -232,6 +234,8 @@ function addLog(event_type, message, ip = null) {
  * Lists logs with pagination.
  */
 function listLogs({ page = 1, limit = 50 }) {
+  page = Math.max(1, parseInt(page, 10) || 1);
+  limit = Math.min(500, Math.max(1, parseInt(limit, 10) || 50));
   const offset = (page - 1) * limit;
   const logs = db.prepare('SELECT * FROM logs ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
   const totalResult = db.prepare('SELECT COUNT(*) as count FROM logs').get();

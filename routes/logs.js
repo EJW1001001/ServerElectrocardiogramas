@@ -7,8 +7,8 @@ const db = require('../db/database');
  */
 router.get('/', (req, res, next) => {
   try {
-    const page = parseInt(req.query.page || '1', 10);
-    const limit = parseInt(req.query.limit || '50', 10);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
 
     const logData = db.listLogs({ page, limit });
 

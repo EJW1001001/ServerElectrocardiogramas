@@ -51,7 +51,7 @@ function scanInbox() {
       
       let parentFolder = null;
       if (pathParts.length > 1) {
-        parentFolder = pathParts[0]; // e.g. "mapa" or "F000000001N0001"
+        parentFolder = pathParts[0]; // e.g. "mapa" or a patient ID folder
       }
 
       const meta = extractMetadata(filename, parentFolder);

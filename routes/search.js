@@ -7,9 +7,9 @@ const db = require('../db/database');
  */
 router.get('/', (req, res, next) => {
   try {
-    const query = req.query.q || '';
-    const page = parseInt(req.query.page || '1', 10);
-    const limit = parseInt(req.query.limit || '20', 10);
+    const query = String(req.query.q || '').slice(0, 200);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
     // Reuse the search filter on listFiles
     const data = db.listFiles({

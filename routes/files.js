@@ -5,33 +5,53 @@ const path = require('path');
 const multer = require('multer');
 const config = require('../config');
 const db = require('../db/database');
+const crypto = require('crypto');
 const { extractMetadata } = require('../services/metadata-extractor');
+const { sanitizeFilename, resolveInside } = require('../services/paths');
 
-// Configure Multer for uploading files into STORAGE_DIR temporarily
+// Uploads are written to a temporary directory with a random name and only
+// moved into STORAGE_DIR after the original name has been validated.
+const UPLOAD_TMP_DIR = path.join(config.STORAGE_DIR, '.uploads');
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    if (!fs.existsSync(config.STORAGE_DIR)) {
-      fs.mkdirSync(config.STORAGE_DIR, { recursive: true });
-    }
-    cb(null, config.STORAGE_DIR);
+    fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
+    cb(null, UPLOAD_TMP_DIR);
   },
   filename: (req, file, cb) => {
-    // Preserve original filename
-    cb(null, file.originalname);
+    cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.tmp`);
   }
 });
 
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: config.MAX_UPLOAD_MB * 1024 * 1024, files: 50 },
+  fileFilter: (req, file, cb) => {
+    const name = sanitizeFilename(file.originalname);
+    const isPdf = name && name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      const err = new Error(`Solo se permiten archivos PDF: ${file.originalname}`);
+      err.status = 400;
+      return cb(err);
+    }
+    cb(null, true);
+  }
+});
+
+function parseId(value) {
+  const id = Number.parseInt(value, 10);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
 
 /**
  * GET /api/files - Paginated, filtered, sorted files
  */
 router.get('/', (req, res, next) => {
   try {
-    const page = parseInt(req.query.page || '1', 10);
-    const limit = parseInt(req.query.limit || '20', 10);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const sortBy = req.query.sortBy || 'created_at';
-    const sortOrder = req.query.sortOrder || 'DESC';
+    const sortOrder = String(req.query.sortOrder || 'DESC');
     const folder = req.query.folder || null;
     const search = req.query.search || null;
     const startDate = req.query.startDate || null;
@@ -105,8 +125,12 @@ router.post('/bulk-delete', (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Invalid or empty IDs array' });
     }
 
-    const placeholders = ids.map(() => '?').join(',');
-    const filesToDelete = db.db.prepare(`SELECT * FROM files WHERE id IN (${placeholders})`).all(...ids);
+    const cleanIds = ids.map(parseId).filter(Boolean);
+    if (cleanIds.length !== ids.length || ids.length > 1000) {
+      return res.status(400).json({ success: false, message: 'Invalid IDs' });
+    }
+    const placeholders = cleanIds.map(() => '?').join(',');
+    const filesToDelete = db.db.prepare(`SELECT * FROM files WHERE id IN (${placeholders})`).all(...cleanIds);
 
     for (const file of filesToDelete) {
       if (fs.existsSync(file.filepath)) {
@@ -121,7 +145,7 @@ router.post('/bulk-delete', (req, res, next) => {
       }
     }
 
-    db.db.prepare(`DELETE FROM files WHERE id IN (${placeholders})`).run(...ids);
+    db.db.prepare(`DELETE FROM files WHERE id IN (${placeholders})`).run(...cleanIds);
     res.json({ success: true, message: `${filesToDelete.length} files deleted successfully` });
   } catch (err) {
     next(err);
@@ -187,16 +211,16 @@ router.post('/upload', upload.array('files'), (req, res, next) => {
     const uploadedRecords = [];
 
     for (const file of req.files) {
-      const filename = file.originalname;
+      const filename = sanitizeFilename(file.originalname);
       const meta = extractMetadata(filename);
 
-      // Reorganize: move from storage/inbox/filename.pdf to storage/inbox/folder/filename.pdf
-      const targetDir = path.join(config.STORAGE_DIR, meta.folder);
+      // Store as STORAGE_DIR/<folder>/<filename>, never outside STORAGE_DIR
+      const targetDir = resolveInside(config.STORAGE_DIR, meta.folder);
       if (!fs.existsSync(targetDir)) {
         fs.mkdirSync(targetDir, { recursive: true });
       }
 
-      const finalPath = path.join(targetDir, filename);
+      const finalPath = resolveInside(targetDir, filename);
 
       // If the target location is different, rename/move the file
       if (file.path !== finalPath) {
@@ -215,7 +239,7 @@ router.post('/upload', upload.array('files'), (req, res, next) => {
         patient_id: meta.patient_id,
         file_size: file.size,
         mime_type: 'application/pdf',
-        uploaded_by: 'web'
+        uploaded_by: req.user ? `web:${req.user.username}` : 'web'
       };
 
       db.saveFile(fileData);
@@ -282,7 +306,10 @@ router.put('/:id/rename', (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Filename is required' });
     }
 
-    const newFilename = filename.trim();
+    const newFilename = sanitizeFilename(filename);
+    if (!newFilename || newFilename !== filename.trim()) {
+      return res.status(400).json({ success: false, message: 'Nombre de archivo no válido' });
+    }
     const updatedFile = db.renameFile(req.params.id, newFilename);
     res.json({ success: true, file: updatedFile });
   } catch (err) {
